@@ -177,7 +177,7 @@ services:
           memory: 4G
     restart: unless-stopped
 
-  # ── Flink (Slice 2) ─────────────────────────────────────────────────────────
+  # ── Flink — replaces raw-sink from Slice 1 ─────────────────────────────────
 
   flink-jobmanager:
     build: ./flink
