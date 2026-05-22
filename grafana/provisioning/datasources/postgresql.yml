@@ -1,0 +1,21 @@
+apiVersion: 1
+
+datasources:
+  - name: AnomalyPipelineDB
+    type: postgres
+    uid: postgres-anomaly
+    access: proxy
+    url: postgresql:5432
+    database: anomaly_pipeline
+    user: pipeline
+    secureJsonData:
+      password: pipeline_secret
+    jsonData:
+      sslmode: disable
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 14400
+      postgresVersion: 1500
+      timescaledb: false
+    isDefault: true
+    editable: false

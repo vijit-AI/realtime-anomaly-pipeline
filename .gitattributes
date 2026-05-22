@@ -1,0 +1,8 @@
+# Force LF line endings in the repo for all text files.
+# Docker containers run Linux — CRLF in shell scripts or YAML breaks them.
+* text=auto eol=lf
+
+# Explicitly binary — no line-ending conversion
+*.png binary
+*.jpg binary
+*.pdf binary

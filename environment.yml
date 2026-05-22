@@ -1,0 +1,18 @@
+name: anomaly-pipeline
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # Producer
+      - psutil==5.9.8
+      - pynvml==11.5.0
+      - kafka-python==2.0.2
+      # Consumer
+      - psycopg2-binary==2.9.9
+      # Tests
+      - pytest==8.1.1
+      - pytest-cov==5.0.0
+      - requests==2.31.0

@@ -1,0 +1,202 @@
+version: "3.8"
+
+services:
+
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/2181 && printf 'srvr' >&3 && timeout 2 cat <&3 | grep -q 'Zookeeper version'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    ports:
+      - "9093:9093"
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - bash
+      - -c
+      - "kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists --topic node-metrics --partitions 5 --replication-factor 1 && echo 'Topic node-metrics created with 5 partitions'"
+    restart: "no"
+
+  postgresql:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: anomaly_pipeline
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-pipeline_secret}
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipeline -d anomaly_pipeline"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── Node Producers ──────────────────────────────────────────────────────────
+
+  node-01:
+    build: ./producer
+    environment:
+      NODE_ID: node-01
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      SAMPLE_INTERVAL: "1.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 8G
+    restart: unless-stopped
+
+  node-02:
+    build: ./producer
+    environment:
+      NODE_ID: node-02
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      SAMPLE_INTERVAL: "1.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+    restart: unless-stopped
+
+  node-03:
+    build: ./producer
+    environment:
+      NODE_ID: node-03
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      SAMPLE_INTERVAL: "1.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+    restart: unless-stopped
+
+  node-04:
+    build: ./producer
+    environment:
+      NODE_ID: node-04
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      SAMPLE_INTERVAL: "1.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+    restart: unless-stopped
+
+  node-05:
+    build: ./producer
+    environment:
+      NODE_ID: node-05
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      SAMPLE_INTERVAL: "1.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+    restart: unless-stopped
+
+  # ── Raw Sink Consumer ───────────────────────────────────────────────────────
+
+  raw-sink:
+    build: ./consumer
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: node-metrics
+      KAFKA_GROUP_ID: raw-sink-group
+      DB_HOST: postgresql
+      DB_PORT: "5432"
+      DB_NAME: anomaly_pipeline
+      DB_USER: pipeline
+      DB_PASSWORD: ${DB_PASSWORD:-pipeline_secret}
+      BATCH_SIZE: "50"
+      FLUSH_INTERVAL: "2.0"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgresql:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  grafana_data:
