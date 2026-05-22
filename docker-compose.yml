@@ -32,6 +32,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_RETENTION_HOURS: 168
+      # transaction.timeout must exceed Flink checkpoint interval (10 s) + buffer
+      KAFKA_TRANSACTION_MAX_TIMEOUT_MS: "60000"
     ports:
       - "9093:9093"
     healthcheck:
@@ -175,28 +177,76 @@ services:
           memory: 4G
     restart: unless-stopped
 
-  # ── Raw Sink Consumer ───────────────────────────────────────────────────────
+  # ── Flink (Slice 2) ─────────────────────────────────────────────────────────
 
-  raw-sink:
-    build: ./consumer
+  flink-jobmanager:
+    build: ./flink
+    command: jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address=flink-jobmanager
+        state.backend=filesystem
+        state.checkpoints.dir=file:///opt/flink/checkpoints
+        execution.checkpointing.interval=10000
+        execution.checkpointing.mode=EXACTLY_ONCE
+        execution.checkpointing.min-pause=5000
+        execution.checkpointing.timeout=60000
+    ports:
+      - "8081:8081"
+    volumes:
+      - flink_checkpoints:/opt/flink/checkpoints
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/overview"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  flink-taskmanager:
+    build: ./flink
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address=flink-jobmanager
+        taskmanager.numberOfTaskSlots=5
+        state.backend=filesystem
+        state.checkpoints.dir=file:///opt/flink/checkpoints
+    volumes:
+      - flink_checkpoints:/opt/flink/checkpoints
+    depends_on:
+      - flink-jobmanager
+
+  flink-job:
+    build: ./flink
+    # Waits for JobManager to be healthy, then submits the PyFlink job once.
+    # The job runs indefinitely on the Flink cluster; this container exits after submission.
+    command:
+      - bash
+      - -c
+      - "flink run --python /opt/flink/jobs/job.py"
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       KAFKA_TOPIC: node-metrics
-      KAFKA_GROUP_ID: raw-sink-group
       DB_HOST: postgresql
       DB_PORT: "5432"
       DB_NAME: anomaly_pipeline
       DB_USER: pipeline
       DB_PASSWORD: ${DB_PASSWORD:-pipeline_secret}
-      BATCH_SIZE: "50"
-      FLUSH_INTERVAL: "2.0"
+      CHECKPOINT_DIR: "file:///opt/flink/checkpoints"
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address=flink-jobmanager
     depends_on:
+      flink-jobmanager:
+        condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
       postgresql:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
   postgres_data:
   grafana_data:
+  flink_checkpoints:
