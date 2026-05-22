@@ -48,3 +48,30 @@ CREATE INDEX IF NOT EXISTS idx_raw_metrics_node_timestamp
 -- Index for time-range scans
 CREATE INDEX IF NOT EXISTS idx_raw_metrics_timestamp
     ON raw_metrics (timestamp DESC);
+
+-- ── Feature Vectors (Slice 2) ────────────────────────────────────────────────
+-- One row per (node, metric, window). Populated by the PyFlink job.
+-- Unique constraint enables idempotent inserts (ON CONFLICT DO NOTHING),
+-- which gives exactly-once semantics when combined with Flink checkpointing.
+
+CREATE TABLE IF NOT EXISTS feature_vectors (
+    id              BIGSERIAL PRIMARY KEY,
+    node_id         TEXT        NOT NULL,
+    window_start    TIMESTAMPTZ NOT NULL,
+    window_end      TIMESTAMPTZ NOT NULL,
+    metric          TEXT        NOT NULL,
+    mean            DOUBLE PRECISION,
+    max             DOUBLE PRECISION,
+    min             DOUBLE PRECISION,
+    std_dev         DOUBLE PRECISION,
+    rate_of_change  DOUBLE PRECISION,  -- (mean - prev_window_mean) / |prev_window_mean|; NULL for first window
+    sample_count    INTEGER,
+
+    CONSTRAINT uq_feature_vectors UNIQUE (node_id, window_start, window_end, metric)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fv_node_window
+    ON feature_vectors (node_id, window_start DESC);
+
+CREATE INDEX IF NOT EXISTS idx_fv_window
+    ON feature_vectors (window_start DESC);
